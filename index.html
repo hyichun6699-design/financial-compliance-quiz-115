@@ -520,6 +520,9 @@
     let currentList = [];
     let parsedExcelRows = [];
     let lastImportedRows = [];
+    let currentExamVersion = '';
+    let examVersionSeq = 0;
+    let currentExamSnapshot = [];
 
     // =========================================================================
     // 2. 初始化與介面渲染
@@ -645,7 +648,7 @@
 
         return `
           <tr class="${rowBg} hover:bg-blue-50/40 transition">
-            <td class="p-3 text-center font-semibold text-slate-600">${idx + 1}</td>
+            <td class="p-3 text-center font-semibold text-slate-600">${item.no ?? (idx + 1)}</td>
             <td class="p-3 text-center">
               <div class="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-white no-print">
                 <button onclick="selectAnswer(${item.id}, 'O')" class="px-3 py-1.5 text-xs font-bold transition ${item.userAns === 'O' ? 'bg-navy-800 text-white' : 'text-slate-700 hover:bg-slate-100'}">O</button>
@@ -693,7 +696,7 @@
 
         return `
           <tr class="${rowBg} hover:bg-blue-50/40 transition">
-            <td class="p-3 text-center font-semibold text-slate-600">${idx + 1}</td>
+            <td class="p-3 text-center font-semibold text-slate-600">${item.no ?? (idx + 1)}</td>
             <td class="p-3 text-center">
               <div class="font-bold text-base text-navy-900">${item.userAns || '(__)'}</div>
               ${ansHtml}
@@ -718,11 +721,11 @@
     function shuffleQuestions() {
       if (lastImportedRows.length === 0) { showToast('尚未匯入出題，請先到匯入頁籤上傳自評檔案', true); switchTab('import'); return; }
       const answered = questionBank.filter(x => x.userAns !== null).length;
-      if (answered > 0 && !confirm(`目前已作答 ${answered} 題，隨機重出會依上傳內容重新出題並清除所有作答，確定嗎？`)) return;
+      if (questionBank.length > 0 && !confirm(`隨機重出會產生新試卷版本（目前已作答 ${answered} 題，作答將清除）。先前下載的題目版／答案版題號將與新版不同，請重新下載同一版本的兩份檔案。確定嗎？`)) return;
       generateFromRows(lastImportedRows, true);
       const now = new Date();
       document.getElementById('shuffle-note').textContent =
-        `已於 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')} 依上傳內容隨機重出`;
+        `試卷版本：${currentExamVersion}（已於 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')} 隨機重出，題目版與答案版請下載同一版本）`;
       const tf = questionBank.filter(x => x.type === 'TF').length;
       const mc = questionBank.filter(x => x.type === 'MC').length;
       showToast(`已隨機重出共 ${questionBank.length} 題（是非 ${tf} 題、選擇 ${mc} 題）`);
@@ -780,7 +783,7 @@
         const twsaUrl = `https://www.twsa.org.tw/`;
         return `
           <tr class="${idx % 2 === 1 ? 'bg-slate-50' : 'bg-white'} hover:bg-blue-50/40">
-            <td class="p-3 text-center text-slate-500 font-medium">${item.id}</td>
+            <td class="p-3 text-center text-slate-500 font-medium">${item.type === 'TF' ? '是非' : '選擇'} ${item.no ?? item.id}</td>
             <td class="p-3"><span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-navy-800/10 text-navy-800">${item.cat}</span></td>
             <td class="p-3 text-xs text-slate-600">${item.src}</td>
             <td class="p-3 font-medium text-navy-900">${item.reg}</td>
@@ -819,7 +822,7 @@
           .map(c => String(c).trim()).filter(Boolean).slice(0, 8).join('、');
         sheetInfos.push(`${sheetName}（${aoa.length} 列${firstRowText ? '，首列：' + firstRowText : ''}）`);
 
-        for (let h = 0; h < Math.min(aoa.length, 15); h++) {
+        for (let h = 0; h < Math.min(aoa.length, 50); h++) {
           const header = aoa[h].map(c => String(c).trim());
           const findCol = (patterns) => {
             for (const pat of patterns) {
@@ -832,23 +835,31 @@
             }
             return -1;
           };
-          const regCol = findCol(['遵循規範', '規範名稱', '法規名稱', '法令名稱']);
+          const regCol = findCol(['遵循規範', '規範名稱', '法規名稱', '法令名稱', '法規依據', '法源依據', '依據法規']);
           if (regCol < 0) continue;
-          const contentCol = findCol(['遵循規範內容', '規範內容', '條文內容']);
-          const procedureCol = findCol(['遵循程序']);
+          const contentCol = findCol(['遵循規範內容', '規範內容', '條文內容', '規範說明', '內容說明']);
+          const procedureCol = findCol(['遵循程序', '辦理程序', '作業程序', '遵循事項']);
           const formCol = findCol(['表單名稱']);
-          if (contentCol < 0 && procedureCol < 0) continue;
 
           let count = 0;
+          let lastReg = '';
+          let lastForm = '';
           for (let r = h + 1; r < aoa.length; r++) {
-            const reg = String(aoa[r][regCol] ?? '').trim();
-            if (!reg || reg === header[regCol]) continue;
-            const form = formCol >= 0 ? String(aoa[r][formCol] ?? '').trim() : '';
+            const rawReg = String(aoa[r][regCol] ?? '').trim();
+            const rawContent = contentCol >= 0 ? String(aoa[r][contentCol] ?? '').trim() : '';
+            const rawProcedure = procedureCol >= 0 ? String(aoa[r][procedureCol] ?? '').trim() : '';
+            if (rawReg === header[regCol] || rawContent === (contentCol >= 0 ? header[contentCol] : '\0')) continue;
+            if (!rawReg && !rawContent && !rawProcedure) continue;
+            const reg = rawReg || lastReg;
+            if (!reg) continue;
+            if (rawReg) lastReg = rawReg;
+            const form = (formCol >= 0 ? String(aoa[r][formCol] ?? '').trim() : '') || lastForm;
+            if (form) lastForm = form;
             allRows.push({
               src: sourceName,
               reg,
-              content: contentCol >= 0 ? String(aoa[r][contentCol] ?? '').trim() : '',
-              procedure: procedureCol >= 0 ? String(aoa[r][procedureCol] ?? '').trim() : '',
+              content: rawContent,
+              procedure: rawProcedure,
               cat: form || sheetName
             });
             count++;
@@ -884,6 +895,7 @@
           }
 
           diag.classList.add('hidden');
+          parsedExcelRows = parsedExcelRows.filter(r => r.src !== sourceName);
           parsedExcelRows.push(...rows);
           document.getElementById(statusId).textContent =
             `已成功解析：${file.name}（共 ${rows.length} 筆：${usedSheets.join('、')}）`;
@@ -909,28 +921,24 @@
         <tr class="hover:bg-slate-50">
           <td class="p-2.5 text-xs font-semibold text-navy-700">${escapeHtml(r.src)}</td>
           <td class="p-2.5 font-medium text-slate-800">${escapeHtml(r.reg)}</td>
-          <td class="p-2.5 text-xs text-slate-600">${escapeHtml(r.content || '（未填寫詳細內容，請點選法規查詢）')}</td>
+          <td class="p-2.5 text-xs text-slate-600">${escapeHtml(r.content || r.procedure || '（未填寫詳細內容，將依規範名稱出題）')}</td>
         </tr>
       `).join('');
     }
 
     // 依上傳檔案內容出題（匯入出題與隨機重出共用），不使用內建題目
-    function keySentence(text, maxLen = 160) {
-      const lines = String(text || '').split(/\n+/).map(t => t.trim()).filter(Boolean);
-      for (const line of lines) {
-        const clean = line.replace(/^[0-9０-９]+[、.．)]\s*/, '').replace(/^【[^】]*】\s*/, '').trim();
-        if (clean.length >= 12) {
-          const sentence = clean.split('。')[0] + (clean.includes('。') ? '。' : '');
-          return sentence.length > maxLen ? sentence.slice(0, maxLen) + '…' : sentence;
-        }
-      }
-      return lines[0] ? lines[0].slice(0, maxLen) : '';
+    // 完整保留規範內容／遵循程序全文，不只取第一句、不截斷，避免題目不完整
+    function fullText(text) {
+      return String(text || '').split(/\n+/)
+        .map(t => t.trim().replace(/^[0-9０-９]+[、.．)]\s*/, '').replace(/^【[^】]*】\s*/, '').trim())
+        .filter(Boolean)
+        .join('\n');
     }
 
     function makeFalseStatement(text) {
       const rules = [
-        [/不得/g, '得'], [/禁止/g, '允許'], [/必須/g, '不必'],
-        [/無須/g, '必須'], [/至少/g, '至多'], [/應/g, '無須']
+        [/不得/, '得'], [/禁止/, '允許'], [/不應/, '應'], [/必須/, '不必'],
+        [/無須/, '必須'], [/至少/, '至多'], [/應當/, '無須'], [/應/, '無須']
       ];
       for (const [pat, rep] of rules) {
         if (pat.test(text)) return text.replace(pat, rep);
@@ -952,37 +960,33 @@
         }
         return a;
       };
-      // 一條法規一題：拆開「遵循規範」欄位內的多條法規，跨檔案去重
-      const sentencePool = (text) => String(text || '').split(/\n+/)
-        .map(t => t.trim().replace(/^[0-9０-９]+[、.．)]\s*/, '').replace(/^【[^】]*】\s*/, ''))
-        .filter(t => t.length >= 12)
-        .map(t => { const sen = t.split('。')[0] + (t.includes('。') ? '。' : ''); return sen.length > 160 ? sen.slice(0, 160) + '…' : sen; });
+      // 去重只去除「法規＋內容＋程序」完全相同的重複列；同一法規但內容不同者每一筆都保留
       const seen = new Set();
       const items = [];
       rows.forEach(r => {
         const cat = r.cat === '個資' ? '個資與資安' : (r.cat || '通則');
-        const procPool = sentencePool(r.procedure);
-        const contentPool = sentencePool(r.content);
-        const regs = String(r.reg || '').split(/\n+/).map(t => t.trim()).filter(Boolean);
-        regs.forEach((reg, idx) => {
-          const key = norm(reg);
+        const procedureText = fullText(r.procedure);
+        const contentText = fullText(r.content);
+        const regs = String(r.reg || '').split(/\n+|；|;/)
+          .map(t => t.trim().replace(/^[0-9０-９]+[、.．)]\s*/, '').trim())
+          .filter(Boolean);
+        regs.forEach(reg => {
+          const statementText = procedureText || contentText || `「${reg}」為本單位應遵循之規範。`;
+          const explanationText = contentText || procedureText ||
+            `來源檔案未提供「${reg}」之規範內容或遵循程序，請依來源法規查核。`;
+          const key = norm([reg, statementText, explanationText].join('|'));
           if (seen.has(key)) return;
           seen.add(key);
           items.push({
-            cat,
-            src: r.src,
-            reg,
-            procedureText: procPool.length ? procPool[idx % procPool.length] : keySentence(r.content),
-            contentText: contentPool.length ? contentPool[idx % contentPool.length] : keySentence(r.content, 220),
-            rawContent: r.content,
-            rawProcedure: r.procedure,
-            userAns: null,
-            scenario: false
+            cat, src: r.src, reg,
+            procedureText: statementText,
+            contentText: explanationText,
+            rawContent: r.content, rawProcedure: r.procedure,
+            userAns: null, scenario: false
           });
         });
       });
 
-      // 是非與選擇比例 7：3，隨機決定哪些變選擇題
       const targetMc = Math.round(items.length * 0.3);
       const shuffled = shuffleArr(items);
       const mcSet = new Set(shuffled.slice(0, targetMc));
@@ -991,25 +995,30 @@
       const generated = items.map(item => {
         const regShort = item.reg.split(/\n+/)[0].trim();
         if (mcSet.has(item)) {
-          const correctText = item.procedureText || item.contentText;
+          const correctText = item.procedureText;
           const pool = shuffleArr(items.filter(x => x !== item && x.cat === item.cat))
             .concat(shuffleArr(items.filter(x => x !== item && x.cat !== item.cat)));
           const distractors = [];
           for (const other of pool) {
-            const t = other.procedureText || other.contentText;
-            if (t && t !== correctText && !distractors.includes(t)) distractors.push(t);
+            const t = other.procedureText;
+            if (t && norm(t) !== norm(correctText) && !distractors.some(d => norm(d) === norm(t))) distractors.push(t);
             if (distractors.length === 3) break;
           }
-          const options = shuffleArr([correctText, ...distractors]);
+          for (const pad of ['無須遵循該規範之要求。', '該事項與本單位業務無關，無須辦理。', '僅需口頭告知即可，無須留存任何紀錄。']) {
+            if (distractors.length >= 3) break;
+            if (norm(pad) !== norm(correctText) && !distractors.includes(pad)) distractors.push(pad);
+          }
+          const options = shuffleArr([correctText, ...distractors.slice(0, 3)]);
           return {
             ...item, type: 'MC',
             q: `依「${regShort}」，下列何者正確？`,
             opts: options.map((t, i) => `${['A', 'B', 'C', 'D'][i]}. ${t}`),
             ans: ['A', 'B', 'C', 'D'][options.indexOf(correctText)],
-            exp: item.contentText || correctText
+            exp: `正確選項：${correctText}` +
+              (norm(item.contentText) !== norm(correctText) ? `\n來源內容：${item.contentText}` : '')
           };
         }
-        let statement = item.procedureText || item.contentText;
+        let statement = item.procedureText;
         let ans = 'O';
         if (falseBudget > 0) {
           const falseText = makeFalseStatement(statement);
@@ -1023,20 +1032,33 @@
           ...item, type: 'TF',
           q: `依「${regShort}」，${statement}`,
           ans,
-          exp: item.contentText || item.procedureText
+          exp: ans === 'X'
+            ? `正確敘述：${item.procedureText}` +
+              (norm(item.contentText) !== norm(item.procedureText) ? `\n來源內容：${item.contentText}` : '')
+            : item.contentText
         };
       });
 
       let tfList = generated.filter(x => x.type === 'TF');
       let mcList = generated.filter(x => x.type === 'MC');
       if (randomOrder) { tfList = shuffleArr(tfList); mcList = shuffleArr(mcList); }
+      tfList.forEach((x, idx) => { x.no = idx + 1; });
+      mcList.forEach((x, idx) => { x.no = idx + 1; });
       questionBank = [...tfList, ...mcList];
       questionBank.forEach((x, idx) => { x.id = idx + 1; });
+      examVersionSeq += 1;
+      const now = new Date();
+      currentExamVersion =
+        `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}` +
+        `-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}-${examVersionSeq}`;
+      currentExamSnapshot = questionBank.map(x => ({ ...x, opts: x.opts ? [...x.opts] : undefined }));
       isGraded = false;
       showAnswers = false;
       document.getElementById('exam-score-box').textContent = '____';
       document.getElementById('grade-banner').classList.add('hidden');
       document.getElementById('btn-toggle-ans').innerHTML = `<i class="fa-regular fa-eye"></i> <span>顯示答案與解析</span>`;
+      const note = document.getElementById('shuffle-note');
+      if (note) note.textContent = `試卷版本：${currentExamVersion}（題目版與答案版請下載同一版本）`;
       updateDashboardStats();
       applyFilters(true);
     }
@@ -1049,7 +1071,7 @@
       switchTab('exam');
       const tf = questionBank.filter(x => x.type === 'TF').length;
       const mc = questionBank.filter(x => x.type === 'MC').length;
-      showToast(`已出題共 ${questionBank.length} 題（是非 ${tf} 題、選擇 ${mc} 題）`);
+      showToast(`已出題共 ${questionBank.length} 題（是非 ${tf} 題、選擇 ${mc} 題），試卷版本 ${currentExamVersion}`);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -1070,62 +1092,76 @@
       return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
     }
 
+    // 題目版與答案版共用同一份快照與同一題目文字，確保題號／題目完全對應
+    function exportSnapshot() {
+      return currentExamSnapshot.length ? currentExamSnapshot : questionBank;
+    }
+    function exportQuestionText(item) {
+      const prefix = item.scenario ? '[情境實例] ' : '';
+      if (item.type === 'MC') return `${prefix}${item.q}\n${(item.opts || []).join('\n')}`;
+      return `${prefix}${item.q}`;
+    }
+    function exportVersionRow(tf, mc) {
+      return [`試卷版本：${currentExamVersion}`, `是非題 ${tf.length} 題`, `選擇題 ${mc.length} 題`, `共 ${tf.length + mc.length} 題`];
+    }
+
     // 檔案一：單純題目（不含答案與法規，可直接列印發卷）
     function exportExamFile() {
       if (!exportGuard()) return;
       try {
-        const tf = questionBank.filter(x => x.type === 'TF');
-        const mc = questionBank.filter(x => x.type === 'MC');
+        const snapshot = exportSnapshot();
+        const tf = snapshot.filter(x => x.type === 'TF');
+        const mc = snapshot.filter(x => x.type === 'MC');
         const exam = [];
         exam.push(['115年度上半年證券商及期貨商法令遵循自評測驗卷']);
+        exam.push(exportVersionRow(tf, mc));
         exam.push(['單位：債務資本市場部', '', '受測人員：____________', '測驗日期：____________', '得分：______']);
         exam.push([]);
         exam.push(['一、是非題（對者請填 O，錯者請填 X）']);
         exam.push(['題號', '作答區', '題目內容']);
-        tf.forEach((item, idx) => {
-          exam.push([idx + 1, '(        )', item.scenario ? `[情境實例] ${item.q}` : item.q]);
-        });
+        tf.forEach(item => { exam.push([item.no, '(        )', exportQuestionText(item)]); });
         exam.push([]);
         exam.push(['二、選擇題（單選題，請填入最適合之答案 A/B/C/D）']);
         exam.push(['題號', '作答區', '題目與選項']);
-        mc.forEach((item, idx) => {
-          const optsText = (item.opts || []).join('\n');
-          exam.push([idx + 1, '(        )', `${item.scenario ? '[情境實例] ' : ''}${item.q}\n${optsText}`]);
-        });
+        mc.forEach(item => { exam.push([item.no, '(        )', exportQuestionText(item)]); });
         const wb = XLSX.utils.book_new();
         const ws = XLSX.utils.aoa_to_sheet(exam);
         ws['!cols'] = [{ wch: 8 }, { wch: 12 }, { wch: 100 }];
         ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 2 } }];
         XLSX.utils.book_append_sheet(wb, ws, '測驗卷');
-        XLSX.writeFile(wb, `115上半年法遵自評測驗-題目版-${exportStamp()}.xlsx`);
-        showToast('已下載題目版檔案');
+        XLSX.writeFile(wb, `115上半年法遵自評測驗-題目版-${currentExamVersion}.xlsx`);
+        showToast(`已下載題目版（版本 ${currentExamVersion}）`);
       } catch (err) {
         console.error(err);
         showToast('下載失敗，請稍後再試', true);
       }
     }
 
-    // 檔案二：答案與來源法規（出題者留存）
+    // 檔案二：答案與來源法規（附完整題目以便與題目版逐題核對）
     function exportAnswerFile() {
       if (!exportGuard()) return;
       try {
-        const tf = questionBank.filter(x => x.type === 'TF');
-        const mc = questionBank.filter(x => x.type === 'MC');
+        const snapshot = exportSnapshot();
+        const tf = snapshot.filter(x => x.type === 'TF');
+        const mc = snapshot.filter(x => x.type === 'MC');
         const ans = [];
         ans.push(['115年度上半年法令遵循自評測驗－答案與來源法規']);
+        ans.push(exportVersionRow(tf, mc));
         ans.push([]);
-        ans.push(['是非題題號', '答案', '解析', '來源法規', '分類']);
-        tf.forEach((item, idx) => ans.push([idx + 1, item.ans, item.exp, item.reg, item.cat]));
+        ans.push(['一、是非題']);
+        ans.push(['題號', '題目內容', '答案', '解析', '來源法規', '分類']);
+        tf.forEach(item => ans.push([item.no, exportQuestionText(item), item.ans, item.exp, item.reg, item.cat]));
         ans.push([]);
-        ans.push(['選擇題題號', '答案', '解析', '來源法規', '分類']);
-        mc.forEach((item, idx) => ans.push([idx + 1, item.ans, item.exp, item.reg, item.cat]));
+        ans.push(['二、選擇題']);
+        ans.push(['題號', '題目與選項', '答案', '解析', '來源法規', '分類']);
+        mc.forEach(item => ans.push([item.no, exportQuestionText(item), item.ans, item.exp, item.reg, item.cat]));
         const wb = XLSX.utils.book_new();
         const ws = XLSX.utils.aoa_to_sheet(ans);
-        ws['!cols'] = [{ wch: 12 }, { wch: 8 }, { wch: 80 }, { wch: 42 }, { wch: 14 }];
-        ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 4 } }];
+        ws['!cols'] = [{ wch: 8 }, { wch: 90 }, { wch: 8 }, { wch: 80 }, { wch: 42 }, { wch: 14 }];
+        ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 5 } }];
         XLSX.utils.book_append_sheet(wb, ws, '答案與來源法規');
-        XLSX.writeFile(wb, `115上半年法遵自評測驗-答案與來源法規版-${exportStamp()}.xlsx`);
-        showToast('已下載答案與來源法規版檔案');
+        XLSX.writeFile(wb, `115上半年法遵自評測驗-答案與來源法規版-${currentExamVersion}.xlsx`);
+        showToast(`已下載答案與來源法規版（版本 ${currentExamVersion}）`);
       } catch (err) {
         console.error(err);
         showToast('下載失敗，請稍後再試', true);
