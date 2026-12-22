@@ -1096,10 +1096,34 @@
     function exportSnapshot() {
       return currentExamSnapshot.length ? currentExamSnapshot : questionBank;
     }
+    // 匯出欄寬有限，長題目若不換行會在 Excel／列印時被截斷看不到。
+    // 題目版與答案版共用同一換行結果，確保兩份檔案題目文字逐字相同。
+    function wrapExportText(text, maxChars = 44) {
+      return String(text || '').split('\n').map(line => {
+        if (line.length <= maxChars) return line;
+        const parts = [];
+        let rest = line;
+        while (rest.length > maxChars) {
+          let cut = maxChars;
+          const punct = Math.max(...['。', '；', '，', '、', '：'].map(p => rest.lastIndexOf(p, maxChars)));
+          if (punct >= maxChars * 0.6) cut = punct + 1;
+          parts.push(rest.slice(0, cut));
+          rest = rest.slice(cut);
+        }
+        if (rest) parts.push(rest);
+        return parts.join('\n');
+      }).join('\n');
+    }
+    function exportRowHeights(rows) {
+      return rows.map(row => {
+        const lines = Math.max(1, ...row.map(cell => String(cell ?? '').split('\n').length));
+        return { hpt: Math.min(409, lines * 15 + 4) };
+      });
+    }
     function exportQuestionText(item) {
       const prefix = item.scenario ? '[情境實例] ' : '';
-      if (item.type === 'MC') return `${prefix}${item.q}\n${(item.opts || []).join('\n')}`;
-      return `${prefix}${item.q}`;
+      if (item.type === 'MC') return wrapExportText(`${prefix}${item.q}\n${(item.opts || []).join('\n')}`);
+      return wrapExportText(`${prefix}${item.q}`);
     }
     function exportVersionRow(tf, mc) {
       return [`試卷版本：${currentExamVersion}`, `是非題 ${tf.length} 題`, `選擇題 ${mc.length} 題`, `共 ${tf.length + mc.length} 題`];
@@ -1127,6 +1151,7 @@
         const wb = XLSX.utils.book_new();
         const ws = XLSX.utils.aoa_to_sheet(exam);
         ws['!cols'] = [{ wch: 8 }, { wch: 12 }, { wch: 100 }];
+        ws['!rows'] = exportRowHeights(exam);
         ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 2 } }];
         XLSX.utils.book_append_sheet(wb, ws, '測驗卷');
         XLSX.writeFile(wb, `115上半年法遵自評測驗-題目版-${currentExamVersion}.xlsx`);
@@ -1150,14 +1175,15 @@
         ans.push([]);
         ans.push(['一、是非題']);
         ans.push(['題號', '題目內容', '答案', '解析', '來源法規', '分類']);
-        tf.forEach(item => ans.push([item.no, exportQuestionText(item), item.ans, item.exp, item.reg, item.cat]));
+        tf.forEach(item => ans.push([item.no, exportQuestionText(item), item.ans, wrapExportText(item.exp, 38), wrapExportText(item.reg, 20), item.cat]));
         ans.push([]);
         ans.push(['二、選擇題']);
         ans.push(['題號', '題目與選項', '答案', '解析', '來源法規', '分類']);
-        mc.forEach(item => ans.push([item.no, exportQuestionText(item), item.ans, item.exp, item.reg, item.cat]));
+        mc.forEach(item => ans.push([item.no, exportQuestionText(item), item.ans, wrapExportText(item.exp, 38), wrapExportText(item.reg, 20), item.cat]));
         const wb = XLSX.utils.book_new();
         const ws = XLSX.utils.aoa_to_sheet(ans);
         ws['!cols'] = [{ wch: 8 }, { wch: 90 }, { wch: 8 }, { wch: 80 }, { wch: 42 }, { wch: 14 }];
+        ws['!rows'] = exportRowHeights(ans);
         ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 5 } }];
         XLSX.utils.book_append_sheet(wb, ws, '答案與來源法規');
         XLSX.writeFile(wb, `115上半年法遵自評測驗-答案與來源法規版-${currentExamVersion}.xlsx`);
