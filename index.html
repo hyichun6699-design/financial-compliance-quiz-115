@@ -320,7 +320,7 @@
             證券商及期貨商法令遵循自評測驗卷
           </h2>
           <p class="text-xs sm:text-sm text-slate-600 mt-1">
-            適用依據：115上半年法遵自評測驗-債務資本市場部-test 格式 ｜ 共 <span id="visible-q-count" class="font-bold text-navy-800">0</span> 題
+            適用依據：<span id="exam-period-basis">依匯入檔案篩選條件之自評作業期間</span> ｜ 共 <span id="visible-q-count" class="font-bold text-navy-800">0</span> 題
           </p>
         </div>
         <div class="flex flex-wrap justify-between items-center text-sm font-medium text-slate-800 gap-3">
@@ -524,6 +524,7 @@
     let lastImportedRows = [];
     let currentExamVersion = '';
     let currentExamPeriod = ''; // 依上傳檔案篩選條件的自評作業期間，例如「115年度上半年」
+    const examPeriodBySource = {}; // 各來源最近一次上傳抓到的期間，避免重新上傳後沿用舊期間
     let examVersionSeq = 0;
     let currentExamSnapshot = [];
 
@@ -812,21 +813,27 @@
     }
 
     // 從上傳檔案的篩選條件擷取自評作業期間，例如「115年上半年法令遵循自行評估作業」→「115年度上半年」
+    // 支援全形數字、「115上半年」（省略「年」）與西元年（2026年不會誤抓成「026年度」）
     function extractExamPeriod(workbook) {
+      const yearHalf = String.raw`(?<!\d)(\d{2,4})\s*(?:年(?:度)?\s*(上半年|下半年)?|(上半年|下半年))`;
       const patterns = [
-        /(\d{2,3})\s*年(?:度)?\s*(上半年|下半年)?[^\n]{0,20}法令遵循自行評估作業/,
-        /自評作業[^\d]{0,12}(\d{2,3})\s*年(?:度)?\s*(上半年|下半年)?/,
-        /篩選條件[^\d]{0,40}(\d{2,3})\s*年(?:度)?\s*(上半年|下半年)?/
+        new RegExp(yearHalf + String.raw`[^\d\n]{0,12}?(?:法令遵循自行評估作業|法令遵循自評作業|自行評估作業)`),
+        new RegExp(String.raw`(?:自評作業|自行評估作業)[^\d\n]{0,16}` + yearHalf),
+        // 篩選條件列可能同時有匯出日期等其他年份，先找帶上／下半年的期間，最後才接受只有年度的寫法
+        new RegExp(String.raw`篩選條件[^\n]{0,80}?(?<!\d)(\d{2,4})\s*(?:年(?:度)?)?\s*(上半年|下半年)`),
+        new RegExp(String.raw`篩選條件[^\n]{0,80}?` + yearHalf)
       ];
+      const texts = [];
       for (const sheetName of workbook.SheetNames) {
         const aoa = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: '' });
-        const texts = aoa.slice(0, 60).map(r => r.map(c => String(c ?? '')).join(' '));
-        texts.push(texts.join('\n'));
+        const rows = aoa.slice(0, 100).map(r => r.map(c => String(c ?? '')
+          .replace(/[０-９]/g, ch => String(ch.charCodeAt(0) - 0xFF10))).join(' '));
+        texts.push(...rows, rows.join('\n'));
+      }
+      for (const pat of patterns) {
         for (const text of texts) {
-          for (const pat of patterns) {
-            const m = text.match(pat);
-            if (m) return `${m[1]}年度${m[2] || ''}`;
-          }
+          const m = text.match(pat);
+          if (m) return `${m[1]}年度${m[2] || m[3] || ''}`;
         }
       }
       return '';
@@ -838,12 +845,16 @@
       return `${currentExamPeriod}證券商及期貨商法令遵循自評測驗－答案與來源法規`;
     }
     function applyExamPeriod(period, sourceName) {
-      if (!period) return false;
-      if (currentExamPeriod && sourceName !== '自評問卷') return false;
-      currentExamPeriod = period;
+      examPeriodBySource[sourceName] = period || '';
+      // 以自評問卷期間為準；自評問卷未抓到期間時才用風險評估的，重新上傳不會沿用舊期間
+      currentExamPeriod = examPeriodBySource['自評問卷'] || examPeriodBySource['風險評估'] || '';
       const el = document.getElementById('exam-paper-title');
       if (el) el.textContent = examPaperTitle();
-      return true;
+      const basis = document.getElementById('exam-period-basis');
+      if (basis) basis.textContent = currentExamPeriod
+        ? `${currentExamPeriod}法令遵循自行評估作業`
+        : '依匯入檔案篩選條件之自評作業期間';
+      return !!period && currentExamPeriod === period;
     }
 
     // 掃描所有工作表並彙整（自評檔依分類分工作表），自動找標題列與欄位
