@@ -317,7 +317,7 @@
       <div class="border-b-2 border-navy-900 pb-3 mb-5">
         <div class="text-center print-only">
           <h2 class="text-xl sm:text-2xl font-bold text-navy-900 tracking-wide">
-            115年度上半年證券商及期貨商法令遵循自評測驗卷
+            證券商及期貨商法令遵循自評測驗卷
           </h2>
           <p class="text-xs sm:text-sm text-slate-600 mt-1">
             適用依據：115上半年法遵自評測驗-債務資本市場部-test 格式 ｜ 共 <span id="visible-q-count" class="font-bold text-navy-800">0</span> 題
@@ -1357,7 +1357,7 @@
         const tf = snapshot.filter(x => x.type === 'TF');
         const mc = snapshot.filter(x => x.type === 'MC');
         const exam = [];
-        exam.push(['115年度上半年證券商及期貨商法令遵循自評測驗卷']);
+        exam.push(['證券商及期貨商法令遵循自評測驗卷']);
         exam.push(exportVersionRow(tf, mc));
         exam.push(['單位：債務資本市場部', '', '受測人員：____________', '測驗日期：____________', '得分：______']);
         exam.push([]);
@@ -1369,7 +1369,7 @@
         exam.push(['題號', '作答區', '題目與選項']);
         mc.forEach(item => { exam.push([item.no, '(        )', exportQuestionText(item)]); });
         await writeExportWorkbook(exam, '測驗卷',
-          `115上半年法遵自評測驗-題目版-${currentExamVersion}.xlsx`, [8, 12, 100], 3);
+          `法遵自評測驗-題目版-${currentExamVersion}.xlsx`, [8, 12, 100], 3);
         showToast(`已下載題目版（版本 ${currentExamVersion}）`);
       } catch (err) {
         console.error(err);
@@ -1385,7 +1385,7 @@
         const tf = snapshot.filter(x => x.type === 'TF');
         const mc = snapshot.filter(x => x.type === 'MC');
         const ans = [];
-        ans.push(['115年度上半年法令遵循自評測驗－答案與來源法規']);
+        ans.push(['證券商及期貨商法令遵循自評測驗－答案與來源法規']);
         ans.push(exportVersionRow(tf, mc));
         ans.push([]);
         ans.push([`一、是非題（共${tf.length}題）`]);
@@ -1396,7 +1396,7 @@
         ans.push(['題號', '題目與選項', '答案', '解析', '來源法規', '分類']);
         mc.forEach(item => ans.push([item.no, exportQuestionText(item), item.ans, wrapExportText(item.exp, 38), wrapExportText(item.reg, 20), item.cat]));
         await writeExportWorkbook(ans, '答案與來源法規',
-          `115上半年法遵自評測驗-答案與來源法規版-${currentExamVersion}.xlsx`, [8, 90, 8, 80, 42, 14], 6);
+          `法遵自評測驗-答案與來源法規版-${currentExamVersion}.xlsx`, [8, 90, 8, 80, 42, 14], 6);
         showToast(`已下載答案與來源法規版（版本 ${currentExamVersion}）`);
       } catch (err) {
         console.error(err);
