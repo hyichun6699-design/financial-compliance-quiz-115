@@ -1361,11 +1361,11 @@
         exam.push(exportVersionRow(tf, mc));
         exam.push(['單位：債務資本市場部', '', '受測人員：____________', '測驗日期：____________', '得分：______']);
         exam.push([]);
-        exam.push([`一、是非題（每題0.6分，共${tf.length}題；對者請填 O，錯者請填 X）`]);
+        exam.push([`一、是非題（共${tf.length}題；對者請填 O，錯者請填 X）`]);
         exam.push(['題號', '作答區', '題目內容']);
         tf.forEach(item => { exam.push([item.no, '(        )', exportQuestionText(item)]); });
         exam.push([]);
-        exam.push([`二、選擇題（每題1分，共${mc.length}題；單選題，請填入最適合之答案 A/B/C/D）`]);
+        exam.push([`二、選擇題（共${mc.length}題；單選題，請填入最適合之答案 A/B/C/D）`]);
         exam.push(['題號', '作答區', '題目與選項']);
         mc.forEach(item => { exam.push([item.no, '(        )', exportQuestionText(item)]); });
         await writeExportWorkbook(exam, '測驗卷',
@@ -1388,11 +1388,11 @@
         ans.push(['115年度上半年法令遵循自評測驗－答案與來源法規']);
         ans.push(exportVersionRow(tf, mc));
         ans.push([]);
-        ans.push([`一、是非題（每題0.6分，共${tf.length}題）`]);
+        ans.push([`一、是非題（共${tf.length}題）`]);
         ans.push(['題號', '題目內容', '答案', '解析', '來源法規', '分類']);
         tf.forEach(item => ans.push([item.no, exportQuestionText(item), item.ans, wrapExportText(item.exp, 38), wrapExportText(item.reg, 20), item.cat]));
         ans.push([]);
-        ans.push([`二、選擇題（每題1分，共${mc.length}題）`]);
+        ans.push([`二、選擇題（共${mc.length}題）`]);
         ans.push(['題號', '題目與選項', '答案', '解析', '來源法規', '分類']);
         mc.forEach(item => ans.push([item.no, exportQuestionText(item), item.ans, wrapExportText(item.exp, 38), wrapExportText(item.reg, 20), item.cat]));
         await writeExportWorkbook(ans, '答案與來源法規',
