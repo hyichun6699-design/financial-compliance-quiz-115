@@ -8,6 +8,8 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- SheetJS for Excel Import / Export -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+  <!-- ExcelJS for export cell styles (automatic text wrapping) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
   <!-- Font Awesome -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
   <!-- Google Fonts: Noto Sans TC & Inter -->
@@ -935,6 +937,32 @@
         .join('\n');
     }
 
+    // 是非題題目（含「依『法規』，」前綴）限制在 250 字內：
+    // 優先保留完整句子，真的太長才在標點處截尾並加「…」。
+    function limitTfQuestion(regShort, statement, maxLen = 250) {
+      let reg = String(regShort || '').trim();
+      if (reg.length > 60) reg = reg.slice(0, 59) + '…';
+      const prefix = `依「${reg}」，`;
+      const flat = String(statement || '').replace(/\s*\n\s*/g, '');
+      // 預留 1 字給錯誤敘述改寫（例如「應」改「無須」），確保改寫後仍不超過上限
+      const budget = maxLen - prefix.length - 1;
+      if (flat.length <= budget) return { prefix, text: flat };
+      const sentences = flat.match(/[^。；]+[。；]?/g) || [flat];
+      let kept = '';
+      for (const sen of sentences) {
+        if ((kept + sen).length > budget - 1) break;
+        kept += sen;
+      }
+      if (!kept) {
+        const cutLimit = budget - 1;
+        let cut = cutLimit;
+        const punct = Math.max(...['。', '；', '，', '、', '：'].map(ch => flat.lastIndexOf(ch, cutLimit)));
+        if (punct >= cutLimit * 0.6) cut = punct + 1;
+        kept = flat.slice(0, cut);
+      }
+      return { prefix, text: kept.replace(/[，、：；]$/, '') + '…' };
+    }
+
     function makeFalseStatement(text) {
       const rules = [
         [/不得/, '得'], [/禁止/, '允許'], [/不應/, '應'], [/必須/, '不必'],
@@ -1018,7 +1046,8 @@
               (norm(item.contentText) !== norm(correctText) ? `\n來源內容：${item.contentText}` : '')
           };
         }
-        let statement = item.procedureText;
+        const limited = limitTfQuestion(regShort, item.procedureText, 250);
+        let statement = limited.text;
         let ans = 'O';
         if (falseBudget > 0) {
           const falseText = makeFalseStatement(statement);
@@ -1030,7 +1059,7 @@
         }
         return {
           ...item, type: 'TF',
-          q: `依「${regShort}」，${statement}`,
+          q: `${limited.prefix}${statement}`,
           ans,
           exp: ans === 'X'
             ? `正確敘述：${item.procedureText}` +
@@ -1114,11 +1143,69 @@
         return parts.join('\n');
       }).join('\n');
     }
-    function exportRowHeights(rows) {
+    function exportDisplayWidth(text) {
+      return [...String(text ?? '')].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);
+    }
+    function exportRowHeights(rows, widths = []) {
       return rows.map(row => {
-        const lines = Math.max(1, ...row.map(cell => String(cell ?? '').split('\n').length));
+        const lines = Math.max(1, ...row.map((cell, idx) => {
+          const width = widths[idx] || 12;
+          return String(cell ?? '').split('\n')
+            .reduce((sum, line) => sum + Math.max(1, Math.ceil(exportDisplayWidth(line) / width)), 0);
+        }));
         return { hpt: Math.min(409, lines * 15 + 4) };
       });
+    }
+    // 寫出 Excel：每個儲存格都設定自動換行（wrapText），並依欄寬估算列高，
+    // 題目版與答案版都套用，畫面與列印都不會截斷。
+    async function writeExportWorkbook(rows, sheetName, filename, widths, mergeEndCol) {
+      const heights = exportRowHeights(rows, widths);
+      if (window.ExcelJS) {
+        const wb = new ExcelJS.Workbook();
+        const ws = wb.addWorksheet(sheetName);
+        ws.columns = widths.map(w => ({ width: w }));
+        ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+        rows.forEach((row, rIdx) => {
+          const excelRow = ws.addRow(row);
+          excelRow.height = heights[rIdx].hpt;
+          excelRow.eachCell({ includeEmpty: true }, cell => {
+            cell.alignment = { wrapText: true, vertical: 'top' };
+            cell.font = { name: 'Microsoft JhengHei', size: 11 };
+          });
+          const first = String(row[0] ?? '');
+          if (rIdx === 0) {
+            excelRow.getCell(1).font = { name: 'Microsoft JhengHei', size: 14, bold: true };
+            excelRow.getCell(1).alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' };
+          } else if (/^[一二]、/.test(first) || first === '題號') {
+            excelRow.eachCell({ includeEmpty: true }, cell => {
+              cell.font = { name: 'Microsoft JhengHei', size: 11, bold: true };
+            });
+          }
+        });
+        ws.mergeCells(1, 1, 1, mergeEndCol);
+        const buffer = await wb.xlsx.writeBuffer();
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return;
+      }
+      // ExcelJS 載入失敗時的備援：仍保留手動換行與列高
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.aoa_to_sheet(rows);
+      ws['!cols'] = widths.map(w => ({ wch: w }));
+      ws['!rows'] = heights;
+      ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: mergeEndCol - 1 } }];
+      Object.keys(ws).filter(k => !k.startsWith('!')).forEach(k => {
+        ws[k].s = { alignment: { wrapText: true, vertical: 'top' } };
+      });
+      XLSX.utils.book_append_sheet(wb, ws, sheetName);
+      XLSX.writeFile(wb, filename);
     }
     function exportQuestionText(item) {
       const prefix = item.scenario ? '[情境實例] ' : '';
@@ -1130,7 +1217,7 @@
     }
 
     // 檔案一：單純題目（不含答案與法規，可直接列印發卷）
-    function exportExamFile() {
+    async function exportExamFile() {
       if (!exportGuard()) return;
       try {
         const snapshot = exportSnapshot();
@@ -1148,13 +1235,8 @@
         exam.push(['二、選擇題（單選題，請填入最適合之答案 A/B/C/D）']);
         exam.push(['題號', '作答區', '題目與選項']);
         mc.forEach(item => { exam.push([item.no, '(        )', exportQuestionText(item)]); });
-        const wb = XLSX.utils.book_new();
-        const ws = XLSX.utils.aoa_to_sheet(exam);
-        ws['!cols'] = [{ wch: 8 }, { wch: 12 }, { wch: 100 }];
-        ws['!rows'] = exportRowHeights(exam);
-        ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 2 } }];
-        XLSX.utils.book_append_sheet(wb, ws, '測驗卷');
-        XLSX.writeFile(wb, `115上半年法遵自評測驗-題目版-${currentExamVersion}.xlsx`);
+        await writeExportWorkbook(exam, '測驗卷',
+          `115上半年法遵自評測驗-題目版-${currentExamVersion}.xlsx`, [8, 12, 100], 3);
         showToast(`已下載題目版（版本 ${currentExamVersion}）`);
       } catch (err) {
         console.error(err);
@@ -1163,7 +1245,7 @@
     }
 
     // 檔案二：答案與來源法規（附完整題目以便與題目版逐題核對）
-    function exportAnswerFile() {
+    async function exportAnswerFile() {
       if (!exportGuard()) return;
       try {
         const snapshot = exportSnapshot();
@@ -1180,13 +1262,8 @@
         ans.push(['二、選擇題']);
         ans.push(['題號', '題目與選項', '答案', '解析', '來源法規', '分類']);
         mc.forEach(item => ans.push([item.no, exportQuestionText(item), item.ans, wrapExportText(item.exp, 38), wrapExportText(item.reg, 20), item.cat]));
-        const wb = XLSX.utils.book_new();
-        const ws = XLSX.utils.aoa_to_sheet(ans);
-        ws['!cols'] = [{ wch: 8 }, { wch: 90 }, { wch: 8 }, { wch: 80 }, { wch: 42 }, { wch: 14 }];
-        ws['!rows'] = exportRowHeights(ans);
-        ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 5 } }];
-        XLSX.utils.book_append_sheet(wb, ws, '答案與來源法規');
-        XLSX.writeFile(wb, `115上半年法遵自評測驗-答案與來源法規版-${currentExamVersion}.xlsx`);
+        await writeExportWorkbook(ans, '答案與來源法規',
+          `115上半年法遵自評測驗-答案與來源法規版-${currentExamVersion}.xlsx`, [8, 90, 8, 80, 42, 14], 6);
         showToast(`已下載答案與來源法規版（版本 ${currentExamVersion}）`);
       } catch (err) {
         console.error(err);
