@@ -975,30 +975,20 @@
         .join('\n');
     }
 
-    // 是非題題目（含「依『法規』，」前綴）限制在 250 字內：
-    // 優先保留完整句子，真的太長才在標點處截尾並加「…」。
-    function limitTfQuestion(regShort, statement, maxLen = 250) {
-      let reg = String(regShort || '').trim();
-      if (reg.length > 60) reg = reg.slice(0, 59) + '…';
-      const prefix = `依「${reg}」，`;
-      const flat = String(statement || '').replace(/\s*\n\s*/g, '');
-      // 預留 1 字給錯誤敘述改寫（例如「應」改「無須」），確保改寫後仍不超過上限
-      const budget = maxLen - prefix.length - 1;
-      if (flat.length <= budget) return { prefix, text: flat };
-      const sentences = flat.match(/[^。；]+[。；]?/g) || [flat];
-      let kept = '';
-      for (const sen of sentences) {
-        if ((kept + sen).length > budget - 1) break;
-        kept += sen;
+    // 文字太長時不截斷加「…」，改取其中一小項目完整敘述出題（比照先前試卷範本）
+    function pickSmallItem(text, budget) {
+      const candidates = extractSubitems(text)
+        .filter(t => t.length >= 10 && t.length <= budget);
+      if (candidates.length) {
+        // 挑長度接近 90 字的完整小項目，資訊足夠又不冗長
+        const best = candidates.sort((a, b) =>
+          Math.abs(Math.min(a.length, 90) - 90) - Math.abs(Math.min(b.length, 90) - 90))[0];
+        if (best.length >= 40) return best;
+        // 小項目太短、缺乏上下文時，改取長句的完整子句組成敘述
+        const clauseText = limitStatementText(firstSentence(text), Math.min(budget, 120));
+        return clauseText.length > best.length ? clauseText : best;
       }
-      if (!kept) {
-        const cutLimit = budget - 1;
-        let cut = cutLimit;
-        const punct = Math.max(...['。', '；', '，', '、', '：'].map(ch => flat.lastIndexOf(ch, cutLimit)));
-        if (punct >= cutLimit * 0.6) cut = punct + 1;
-        kept = flat.slice(0, cut);
-      }
-      return { prefix, text: kept.replace(/[，、：；]$/, '') + '…' };
+      return limitStatementText(firstSentence(text), budget);
     }
 
     function limitStatementText(statement, budget) {
@@ -1007,17 +997,32 @@
       const sentences = flat.match(/[^。；]+[。；]?/g) || [flat];
       let kept = '';
       for (const sen of sentences) {
-        if ((kept + sen).length > budget - 1) break;
+        if ((kept + sen).length > budget) break;
         kept += sen;
       }
-      if (!kept) {
-        const cutLimit = budget - 1;
-        let cut = cutLimit;
-        const punct = Math.max(...['。', '；', '，', '、', '：'].map(ch => flat.lastIndexOf(ch, cutLimit)));
-        if (punct >= cutLimit * 0.6) cut = punct + 1;
-        kept = flat.slice(0, cut);
+      if (kept) return kept;
+      // 第一句就超過上限：取完整子句組成一小項目，以句號結尾，不加「…」
+      const clauses = flat.split(/(?<=[，、：；])/);
+      let clauseKept = '';
+      for (const clause of clauses) {
+        if ((clauseKept + clause).length > budget - 1) break;
+        clauseKept += clause;
       }
-      return kept.replace(/[，、：；]$/, '') + '…';
+      if (!clauseKept) clauseKept = flat.slice(0, budget - 1);
+      return clauseKept.replace(/[，、：；]$/, '') + '。';
+    }
+
+    // 是非題題目（含「依『法規』，」前綴）限制在 250 字內；
+    // 規範文字太長時改用一小項目完整敘述出題，不截斷、不加「…」
+    function limitTfQuestion(regShort, statement, maxLen = 250) {
+      let reg = String(regShort || '').trim();
+      if (reg.length > 60) reg = reg.slice(0, 60).replace(/[，、：；]$/, '');
+      const prefix = `依「${reg}」，`;
+      const flat = String(statement || '').replace(/\s*\n\s*/g, '');
+      // 預留 1 字給錯誤敘述改寫（例如「應」改「無須」），確保改寫後仍不超過上限
+      const budget = maxLen - prefix.length - 1;
+      if (flat.length <= budget) return { prefix, text: flat };
+      return { prefix, text: pickSmallItem(statement, budget) };
     }
 
     // 依規範內容關鍵字套用工作情境，產生情境實例題
@@ -1150,7 +1155,8 @@
         const regShort = item.reg.split(/\n+/)[0].trim();
         if (mcSet.has(item)) {
           const correctText = item.procedureText;
-          const correctOption = limitStatementText(firstSentence(correctText), 90);
+          const correctOption = firstSentence(correctText).length <= 90
+            ? firstSentence(correctText) : pickSmallItem(correctText, 90);
           const isScenario = scenarioSet.has(item);
           const subitems = extractSubitems(`${item.contentText}\n${item.procedureText}`)
             .filter(t => norm(t) !== norm(correctOption));
@@ -1186,7 +1192,8 @@
           let mcQ = `依「${regShort}」，${stems[Math.floor(Math.random() * stems.length)]}`;
           let mcExpPrefix = '';
           if (isScenario) {
-            const claimBase = limitStatementText(firstSentence(correctText), 120);
+            const claimBase = firstSentence(correctText).length <= 120
+              ? firstSentence(correctText) : pickSmallItem(correctText, 120);
             const claim = makeFalseStatement(claimBase) || '可以省略相關程序，事後再補辦即可。';
             mcQ = `${scenarioSetting(item)}，同事主張：「${claim}」依「${regShort}」，下列何者正確？`;
             mcExpPrefix = '情境判斷：同事主張不符合規定，應依正確選項辦理。\n';
@@ -1211,7 +1218,8 @@
           prefix = `${actorSetting}，${name}認為：「`;
           suffix = '」這樣辦理並無不妥。';
           const budget = 250 - '[情境實例] '.length - prefix.length - suffix.length - 1;
-          const base = limitStatementText(firstSentence(item.procedureText), budget);
+          const base = firstSentence(item.procedureText).length <= budget
+            ? firstSentence(item.procedureText) : pickSmallItem(item.procedureText, budget);
           statement = makeFalseStatement(base) || '可以省略相關程序，事後再補辦即可。';
           ans = 'X';
         } else {
