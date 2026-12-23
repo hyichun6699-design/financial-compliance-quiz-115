@@ -963,6 +963,52 @@
       return { prefix, text: kept.replace(/[，、：；]$/, '') + '…' };
     }
 
+    function limitStatementText(statement, budget) {
+      const flat = String(statement || '').replace(/\s*\n\s*/g, '');
+      if (flat.length <= budget) return flat;
+      const sentences = flat.match(/[^。；]+[。；]?/g) || [flat];
+      let kept = '';
+      for (const sen of sentences) {
+        if ((kept + sen).length > budget - 1) break;
+        kept += sen;
+      }
+      if (!kept) {
+        const cutLimit = budget - 1;
+        let cut = cutLimit;
+        const punct = Math.max(...['。', '；', '，', '、', '：'].map(ch => flat.lastIndexOf(ch, cutLimit)));
+        if (punct >= cutLimit * 0.6) cut = punct + 1;
+        kept = flat.slice(0, cut);
+      }
+      return kept.replace(/[，、：；]$/, '') + '…';
+    }
+
+    // 依規範內容關鍵字套用工作情境，產生情境實例題
+    function scenarioSetting(item) {
+      const text = `${item.cat || ''} ${item.reg || ''} ${item.procedureText || ''} ${item.contentText || ''}`;
+      const rules = [
+        [/個資|個人資料|資安|資訊安全|權限|密碼|系統/, '同仁處理客戶個人資料或使用業務系統時'],
+        [/洗錢|資恐|客戶審查|身分確認|實質受益|交易監控/, '承辦人員辦理客戶審查或檢視交易情形時'],
+        [/內線|未公開|重大消息|證券交易法/, '同仁得知公司或客戶未公開資訊時'],
+        [/利益衝突|關係人|餽贈|招待/, '承辦人員發現業務可能涉及利益衝突時'],
+        [/廣告|招攬|宣傳|行銷|推介/, '同仁準備對外宣傳或向客戶推介業務時'],
+        [/紀錄|保存|文件|檔案|留存/, '業務辦理完成、整理與保存相關文件時'],
+        [/通報|異常|申訴|檢舉|違規/, '同仁發現作業異常或接獲申訴時'],
+        [/教育訓練|訓練|宣導/, '新進同仁詢問作業方式與遵循要求時'],
+        [/委外|外包|供應商/, '承辦人員辦理委外作業或與外部廠商往來時'],
+        [/審核|核准|授權|覆核/, '承辦人員送交主管審核相關文件時'],
+        [/客戶|交易|下單|委託|開戶/, '營業員面對客戶提出業務要求時'],
+        [/風險評估|風險管理|內部控制/, '單位進行風險評估與內部控制檢視時']
+      ];
+      for (const [pat, setting] of rules) if (pat.test(text)) return setting;
+      return '承辦人員辦理與本規範相關業務時';
+    }
+
+    function firstSentence(text) {
+      const flat = String(text || '').replace(/\s*\n\s*/g, '');
+      const m = flat.match(/^[^。；]+[。；]?/);
+      return m ? m[0] : flat;
+    }
+
     function makeFalseStatement(text) {
       const rules = [
         [/不得/, '得'], [/禁止/, '允許'], [/不應/, '應'], [/必須/, '不必'],
@@ -1018,6 +1064,9 @@
       const targetMc = Math.round(items.length * 0.3);
       const shuffled = shuffleArr(items);
       const mcSet = new Set(shuffled.slice(0, targetMc));
+      // 約三成題目改為情境實例題（是非、選擇都有），總題數與題型比例不變
+      const targetScenario = items.length ? Math.min(items.length, Math.max(1, Math.round(items.length * 0.3))) : 0;
+      const scenarioSet = new Set(shuffleArr(items).slice(0, targetScenario));
       let falseBudget = Math.floor((items.length - targetMc) / 2);
 
       const generated = items.map(item => {
@@ -1037,17 +1086,38 @@
             if (norm(pad) !== norm(correctText) && !distractors.includes(pad)) distractors.push(pad);
           }
           const options = shuffleArr([correctText, ...distractors.slice(0, 3)]);
+          const isScenario = scenarioSet.has(item);
+          let mcQ = `依「${regShort}」，下列何者正確？`;
+          let mcExpPrefix = '';
+          if (isScenario) {
+            const claimBase = limitStatementText(firstSentence(correctText), 120);
+            const claim = makeFalseStatement(claimBase) || '可以省略相關程序，事後再補辦即可。';
+            mcQ = `${scenarioSetting(item)}，同事主張：「${claim}」依「${regShort}」，下列何者正確？`;
+            mcExpPrefix = '情境判斷：同事主張不符合規定，應依正確選項辦理。\n';
+          }
           return {
-            ...item, type: 'MC',
-            q: `依「${regShort}」，下列何者正確？`,
+            ...item, type: 'MC', scenario: isScenario,
+            q: mcQ,
             opts: options.map((t, i) => `${['A', 'B', 'C', 'D'][i]}. ${t}`),
             ans: ['A', 'B', 'C', 'D'][options.indexOf(correctText)],
-            exp: `正確選項：${correctText}` +
+            exp: mcExpPrefix + `正確選項：${correctText}` +
               (norm(item.contentText) !== norm(correctText) ? `\n來源內容：${item.contentText}` : '')
           };
         }
-        const limited = limitTfQuestion(regShort, item.procedureText, 250);
-        let statement = limited.text;
+        const isScenario = scenarioSet.has(item);
+        let prefix, suffix = '', statement;
+        if (isScenario) {
+          const regDisplay = regShort.length > 60 ? regShort.slice(0, 59) + '…' : regShort;
+          prefix = `${scenarioSetting(item)}，同事主張：「`;
+          suffix = `」此主張符合「${regDisplay}」之規定。`;
+          // 匯出時另加「[情境實例] 」前綴，字數一併計入 250 字上限
+          const budget = 250 - '[情境實例] '.length - prefix.length - suffix.length - 1;
+          statement = limitStatementText(firstSentence(item.procedureText), budget);
+        } else {
+          const limited = limitTfQuestion(regShort, item.procedureText, 250);
+          prefix = limited.prefix;
+          statement = limited.text;
+        }
         let ans = 'O';
         if (falseBudget > 0) {
           const falseText = makeFalseStatement(statement);
@@ -1057,14 +1127,16 @@
             falseBudget--;
           }
         }
+        const scenarioNote = isScenario
+          ? `情境判斷：同事主張${ans === 'X' ? '不符合' : '符合'}規定。\n` : '';
         return {
-          ...item, type: 'TF',
-          q: `${limited.prefix}${statement}`,
+          ...item, type: 'TF', scenario: isScenario,
+          q: `${prefix}${statement}${suffix}`,
           ans,
-          exp: ans === 'X'
+          exp: scenarioNote + (ans === 'X'
             ? `正確敘述：${item.procedureText}` +
               (norm(item.contentText) !== norm(item.procedureText) ? `\n來源內容：${item.contentText}` : '')
-            : item.contentText
+            : item.contentText)
         };
       });
 
