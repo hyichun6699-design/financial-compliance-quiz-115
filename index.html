@@ -316,7 +316,7 @@
       <!-- Official Exam Header matching Excel template -->
       <div class="border-b-2 border-navy-900 pb-3 mb-5">
         <div class="text-center print-only">
-          <h2 class="text-xl sm:text-2xl font-bold text-navy-900 tracking-wide">
+          <h2 id="exam-paper-title" class="text-xl sm:text-2xl font-bold text-navy-900 tracking-wide">
             證券商及期貨商法令遵循自評測驗卷
           </h2>
           <p class="text-xs sm:text-sm text-slate-600 mt-1">
@@ -523,6 +523,7 @@
     let parsedExcelRows = [];
     let lastImportedRows = [];
     let currentExamVersion = '';
+    let currentExamPeriod = ''; // 依上傳檔案篩選條件的自評作業期間，例如「115年度上半年」
     let examVersionSeq = 0;
     let currentExamSnapshot = [];
 
@@ -810,6 +811,41 @@
       return String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
+    // 從上傳檔案的篩選條件擷取自評作業期間，例如「115年上半年法令遵循自行評估作業」→「115年度上半年」
+    function extractExamPeriod(workbook) {
+      const patterns = [
+        /(\d{2,3})\s*年(?:度)?\s*(上半年|下半年)?[^\n]{0,20}法令遵循自行評估作業/,
+        /自評作業[^\d]{0,12}(\d{2,3})\s*年(?:度)?\s*(上半年|下半年)?/,
+        /篩選條件[^\d]{0,40}(\d{2,3})\s*年(?:度)?\s*(上半年|下半年)?/
+      ];
+      for (const sheetName of workbook.SheetNames) {
+        const aoa = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: '' });
+        const texts = aoa.slice(0, 60).map(r => r.map(c => String(c ?? '')).join(' '));
+        texts.push(texts.join('\n'));
+        for (const text of texts) {
+          for (const pat of patterns) {
+            const m = text.match(pat);
+            if (m) return `${m[1]}年度${m[2] || ''}`;
+          }
+        }
+      }
+      return '';
+    }
+    function examPaperTitle() {
+      return `${currentExamPeriod}證券商及期貨商法令遵循自評測驗卷`;
+    }
+    function answerPaperTitle() {
+      return `${currentExamPeriod}證券商及期貨商法令遵循自評測驗－答案與來源法規`;
+    }
+    function applyExamPeriod(period, sourceName) {
+      if (!period) return false;
+      if (currentExamPeriod && sourceName !== '自評問卷') return false;
+      currentExamPeriod = period;
+      const el = document.getElementById('exam-paper-title');
+      if (el) el.textContent = examPaperTitle();
+      return true;
+    }
+
     // 掃描所有工作表並彙整（自評檔依分類分工作表），自動找標題列與欄位
     function parseWorkbook(workbook, sourceName) {
       const allRows = [];
@@ -870,7 +906,7 @@
           break;
         }
       });
-      return { rows: allRows, usedSheets, sheetInfos };
+      return { rows: allRows, usedSheets, sheetInfos, period: extractExamPeriod(workbook) };
     }
 
     function handleFileUpload(event, sourceName, statusId) {
@@ -883,7 +919,7 @@
         try {
           const data = new Uint8Array(e.target.result);
           const workbook = XLSX.read(data, { type: 'array' });
-          const { rows, usedSheets, sheetInfos } = parseWorkbook(workbook, sourceName);
+          const { rows, usedSheets, sheetInfos, period } = parseWorkbook(workbook, sourceName);
           const diag = document.getElementById('parse-diagnostic');
 
           if (rows.length === 0) {
@@ -897,10 +933,12 @@
           }
 
           diag.classList.add('hidden');
+          const periodApplied = applyExamPeriod(period, sourceName);
           parsedExcelRows = parsedExcelRows.filter(r => r.src !== sourceName);
           parsedExcelRows.push(...rows);
           document.getElementById(statusId).textContent =
-            `已成功解析：${file.name}（共 ${rows.length} 筆：${usedSheets.join('、')}）`;
+            `已成功解析：${file.name}（共 ${rows.length} 筆：${usedSheets.join('、')}` +
+            `${periodApplied ? `；測驗卷標題：${examPaperTitle()}` : ''}）`;
           renderParsedPreview();
           showToast(`成功從 ${file.name} 解析出 ${rows.length} 筆規範，請按「依匯入檔案出題」`);
         } catch (err) {
@@ -1357,7 +1395,7 @@
         const tf = snapshot.filter(x => x.type === 'TF');
         const mc = snapshot.filter(x => x.type === 'MC');
         const exam = [];
-        exam.push(['證券商及期貨商法令遵循自評測驗卷']);
+        exam.push([examPaperTitle()]);
         exam.push(exportVersionRow(tf, mc));
         exam.push(['單位：債務資本市場部', '', '受測人員：____________', '測驗日期：____________', '得分：______']);
         exam.push([]);
@@ -1385,7 +1423,7 @@
         const tf = snapshot.filter(x => x.type === 'TF');
         const mc = snapshot.filter(x => x.type === 'MC');
         const ans = [];
-        ans.push(['證券商及期貨商法令遵循自評測驗－答案與來源法規']);
+        ans.push([answerPaperTitle()]);
         ans.push(exportVersionRow(tf, mc));
         ans.push([]);
         ans.push([`一、是非題（共${tf.length}題）`]);
