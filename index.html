@@ -527,6 +527,7 @@
     const examPeriodBySource = {}; // 各來源最近一次上傳抓到的期間，避免重新上傳後沿用舊期間
     let examVersionSeq = 0;
     let currentExamSnapshot = [];
+    let bankVersionData = null; // regulations.json 的版本資訊；來源期間改依匯入檔案顯示
 
     // =========================================================================
     // 2. 初始化與介面渲染
@@ -540,17 +541,29 @@
       loadBankVersion();
     });
 
+    // 題庫版本列：版本日期取自 regulations.json，來源期間跟著匯入檔案的期間走，
+    // 避免匯入其他年度／下半年檔案時仍固定顯示舊期間
+    function renderBankVersion() {
+      const el = document.getElementById('bank-version');
+      if (!el) return;
+      const source = currentExamPeriod
+        ? `${currentExamPeriod}自評問卷與風險評估結果匯出檔`
+        : '依匯入檔案篩選條件之自評作業期間';
+      el.textContent = bankVersionData
+        ? `題庫版本：${bankVersionData.version}（${source}）`
+        : `題庫版本：${source}`;
+    }
+
     // 每次開啟都抓 repo 上最新的題庫版本檔（不使用快取）
     async function loadBankVersion() {
-      const el = document.getElementById('bank-version');
       try {
         const res = await fetch(`regulations.json?t=${Date.now()}`, { cache: 'no-store' });
         if (!res.ok) throw new Error(res.status);
-        const data = await res.json();
-        el.textContent = `題庫版本：${data.version}（${data.source}）`;
+        bankVersionData = await res.json();
       } catch (e) {
-        el.textContent = '題庫版本：2026-12-19（115年度上半年自評問卷）';
+        bankVersionData = null;
       }
+      renderBankVersion();
     }
 
     function showToast(msg, isError = false) {
@@ -854,6 +867,7 @@
       if (basis) basis.textContent = currentExamPeriod
         ? `${currentExamPeriod}法令遵循自行評估作業`
         : '依匯入檔案篩選條件之自評作業期間';
+      renderBankVersion();
       return !!period && currentExamPeriod === period;
     }
 
